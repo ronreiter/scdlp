@@ -9,6 +9,8 @@ type PromptEvent struct {
 	HumanIdentity string
 	IdentityKey   string
 	ExeOnlyKey    string
+	SignerKey     string // "TEAM:<id>" of the leaf exe, "" if unsigned
+	Signer        string // human signer org for display (e.g. "Anthropic PBC")
 }
 
 type PromptBus struct {

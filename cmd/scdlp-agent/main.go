@@ -194,6 +194,7 @@ func main() {
 					PID: p.PID, Exe: p.Exe, HumanChain: p.HumanIdentity,
 					Path: p.FilePath, Category: p.Category,
 					IdentityKey: p.IdentityKey, ExeOnlyKey: p.ExeOnlyKey,
+					SignerKey: p.SignerKey, Signer: p.Signer,
 				}); err != nil {
 					log.Printf("spool write: %v", err)
 				}

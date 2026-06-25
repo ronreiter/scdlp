@@ -40,12 +40,15 @@ func tempEngine(t *testing.T, home string, resolver Resolver) (*Engine, *PromptB
 	t.Cleanup(func() { adb.Close() })
 	bus := NewPromptBus(8)
 	// Scope left zero → New() applies the default scan list (["env"]).
+	// SignerInfo stubbed to a no-op so tests never shell out to codesign; the
+	// signer-rule path is exercised explicitly in TestEngine_GlobalSignerRule.
 	return New(Config{
-		Homes:    []string{home},
-		Rules:    rdb,
-		Audit:    adb,
-		Resolver: resolver,
-		Bus:      bus,
+		Homes:      []string{home},
+		Rules:      rdb,
+		Audit:      adb,
+		Resolver:   resolver,
+		Bus:        bus,
+		SignerInfo: func(string) (string, string) { return "", "" },
 	}), bus
 }
 
@@ -132,6 +135,67 @@ func TestEngine_InScopeWithAllowRule(t *testing.T) {
 	}
 	if got := eng.Decide(hook.Event{Path: env, PID: 42}); got != hook.Allow {
 		t.Fatalf("want allow, got %v", got)
+	}
+}
+
+func TestEngine_GlobalSignerRule_AllowsAcrossFiles(t *testing.T) {
+	home := t.TempDir()
+	env := writeEnv(t, home)
+
+	resolver := fakeResolver{
+		// Path/chain differ from any rule — only the signer should match.
+		7: {Exe: "/Users/x/.local/bin/claude-v999", Chain: []string{"/Users/x/.local/bin/claude-v999"}},
+	}
+	eng, bus := tempEngine(t, home, resolver)
+	// The leaf binary is signed by team Q6L2SF6YDW ("Anthropic PBC").
+	eng.cfg.SignerInfo = func(exe string) (string, string) {
+		return "TEAM:Q6L2SF6YDW", "Anthropic PBC"
+	}
+	// One global signer allow rule — no path/chain/exe key at all.
+	if _, err := eng.cfg.Rules.Insert(rules.Rule{
+		FileKey: "*", FileKeyKind: rules.FKAny,
+		IdentityKey: "TEAM:Q6L2SF6YDW", IdentityKind: rules.IKCodesign,
+		Verdict: rules.VerdictAllow, CreatedBy: "test", Note: "Anthropic PBC",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.Decide(hook.Event{Path: env, PID: 7}); got != hook.Allow {
+		t.Fatalf("signer rule should allow the read, got %v", got)
+	}
+	select {
+	case <-bus.C():
+		t.Fatal("a matching signer rule must not raise a prompt")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// A different binary by the SAME signer, reading a DIFFERENT in-scope file,
+	// is also allowed by the one rule — surviving the "updates daily" case.
+	env2 := filepath.Join(home, "other.env")
+	if err := os.WriteFile(env2, []byte("TOKEN=abc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolver[8] = identity.Identity{Exe: "/tmp/claude-tomorrow", Chain: []string{"/tmp/claude-tomorrow"}}
+	if got := eng.Decide(hook.Event{Path: env2, PID: 8}); got != hook.Allow {
+		t.Fatalf("same signer, new binary+file should still allow, got %v", got)
+	}
+}
+
+func TestEngine_UnsignedBinary_SignerRuleDoesNotApply(t *testing.T) {
+	home := t.TempDir()
+	env := writeEnv(t, home)
+	resolver := fakeResolver{9: {Exe: "/usr/bin/node", Chain: []string{"/usr/bin/node"}}}
+	eng, _ := tempEngine(t, home, resolver) // SignerInfo stub returns "" (unsigned)
+	if _, err := eng.cfg.Rules.Insert(rules.Rule{
+		FileKey: "*", FileKeyKind: rules.FKAny,
+		IdentityKey: "TEAM:Q6L2SF6YDW", IdentityKind: rules.IKCodesign,
+		Verdict: rules.VerdictAllow, CreatedBy: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Unsigned reader presents an empty signer key → signer rule can't match →
+	// deny-first as usual.
+	if got := eng.Decide(hook.Event{Path: env, PID: 9}); got != hook.Deny {
+		t.Fatalf("unsigned binary must not borrow a signer rule, got %v", got)
 	}
 }
 

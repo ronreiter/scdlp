@@ -69,6 +69,12 @@ type Config struct {
 	// the engine is testable without touching disk. Nil ⇒ a default reader that
 	// opens the path and reads ≤4096 bytes.
 	ReadHead func(path string) ([]byte, error)
+
+	// SignerInfo returns the code-signing (key, human) of the leaf executable —
+	// the basis for signer (codesign) rules that survive binary updates.
+	// Injectable so the engine is testable without shelling out to codesign.
+	// Nil ⇒ identity.SignerInfo (verifies + extracts the Developer ID team).
+	SignerInfo func(exe string) (key, human string)
 }
 
 type Engine struct {
@@ -102,6 +108,9 @@ func New(cfg Config) *Engine {
 	}
 	if cfg.ReadHead == nil {
 		cfg.ReadHead = defaultReadHead
+	}
+	if cfg.SignerInfo == nil {
+		cfg.SignerInfo = identity.SignerInfo
 	}
 	e := &Engine{
 		cfg:        cfg,
@@ -299,11 +308,15 @@ func (e *Engine) decideInner(ev hook.Event) (hook.Decision, *audit.Event) {
 	}
 
 	// ActionPrompt: an existing rule decides; otherwise deny-first + prompt.
+	// The signer key lets a global codesign rule (e.g. "trust Anthropic") match
+	// even though the binary's path/hash/chain change on every update.
+	signerKey, signer := e.cfg.SignerInfo(id.Exe)
 	r, err := e.cfg.Rules.Lookup(rules.LookupKey{
 		PathKey:     ev.Path,
 		CategoryKey: category,
 		ChainKey:    id.KeyHex,
 		ExeKey:      id.ExeOnlyKey,
+		SignerKey:   signerKey,
 		Now:         time.Now().Unix(),
 	})
 	if err != nil {
@@ -353,6 +366,7 @@ func (e *Engine) decideInner(ev hook.Event) (hook.Decision, *audit.Event) {
 			MatchedKind: category, PID: ev.PID, Exe: id.Exe,
 			HumanIdentity: id.HumanChainStr(),
 			IdentityKey:   id.KeyHex, ExeOnlyKey: id.ExeOnlyKey,
+			SignerKey: signerKey, Signer: signer,
 		})
 		return hook.Deny, audited
 	}

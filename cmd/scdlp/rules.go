@@ -61,10 +61,10 @@ func addCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&spec.FileKey, "file-key", "", "path or category")
-	cmd.Flags().StringVar(&spec.FileKeyKind, "file-kind", "category", "path|category")
-	cmd.Flags().StringVar(&spec.IdentityKey, "identity-key", "", "chain sha256 or EXE:sha256")
-	cmd.Flags().StringVar(&spec.IdentityKind, "identity-kind", "chain", "chain|exe-only")
+	cmd.Flags().StringVar(&spec.FileKey, "file-key", "", "path, category, or '*' for codesign rules")
+	cmd.Flags().StringVar(&spec.FileKeyKind, "file-kind", "category", "path|category|any (use 'any' for signer rules)")
+	cmd.Flags().StringVar(&spec.IdentityKey, "identity-key", "", "chain sha256, EXE:sha256, or TEAM:<id> for codesign")
+	cmd.Flags().StringVar(&spec.IdentityKind, "identity-kind", "chain", "chain|exe-only|codesign")
 	cmd.Flags().StringVar(&spec.Verdict, "verdict", "", "allow|deny")
 	cmd.Flags().StringVar(&spec.Note, "note", "", "free-form note")
 	return cmd

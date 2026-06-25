@@ -162,6 +162,48 @@ func TestProcessReplies_AlwaysExe_InsertsExeOnlyRule(t *testing.T) {
 	}
 }
 
+func TestProcessReplies_AlwaysSigner_InsertsGlobalCodesignRule(t *testing.T) {
+	s, r, dir := newSpool(t)
+	id, _ := s.Write(Request{
+		Path: "/Users/x/proj/.env", Category: "dotenv",
+		IdentityKey: "chainK", ExeOnlyKey: "exeK",
+		SignerKey: "TEAM:Q6L2SF6YDW", Signer: "Anthropic PBC",
+	})
+	writeReply(t, dir, id, "allow", "always-signer")
+	if _, err := s.ProcessReplies(); err != nil {
+		t.Fatal(err)
+	}
+	// Global: matches a DIFFERENT file by signer key alone.
+	rule, _ := r.Lookup(rules.LookupKey{
+		PathKey: "/Users/x/other/.env", CategoryKey: "dotenv",
+		ChainKey: "nope", ExeKey: "EXE:nope",
+		SignerKey: "TEAM:Q6L2SF6YDW", Now: time.Now().Unix(),
+	})
+	if rule == nil || rule.Verdict != rules.VerdictAllow || rule.IdentityKind != rules.IKCodesign {
+		t.Fatalf("want a global signer allow rule, got %+v", rule)
+	}
+	if rule.FileKeyKind != rules.FKAny || rule.Note != "Anthropic PBC" {
+		t.Fatalf("signer rule should be global with the org in note, got %+v", rule)
+	}
+}
+
+func TestProcessReplies_AlwaysSigner_Unsigned_NoRule(t *testing.T) {
+	s, r, dir := newSpool(t)
+	// No SignerKey (unsigned binary): the signer scope can't build a rule.
+	id, _ := s.Write(Request{Path: "/Users/x/.env", Category: "dotenv", IdentityKey: "ck"})
+	writeReply(t, dir, id, "allow", "always-signer")
+	if _, err := s.ProcessReplies(); err != nil {
+		t.Fatal(err)
+	}
+	rule, _ := r.Lookup(rules.LookupKey{
+		PathKey: "/Users/x/.env", CategoryKey: "dotenv",
+		SignerKey: "", Now: time.Now().Unix(),
+	})
+	if rule != nil {
+		t.Fatalf("unsigned signer reply must not create a rule, got %+v", rule)
+	}
+}
+
 func TestHelperAlive(t *testing.T) {
 	s, _, _ := newSpool(t)
 	if s.HelperAlive() {

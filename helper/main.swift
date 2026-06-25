@@ -189,6 +189,7 @@ final class Dashboard: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTabl
         rulesTable.addTableColumn(col("by", "By", 90))
         rulesTable.dataSource = self; rulesTable.delegate = self
         rulesTable.usesAlternatingRowBackgroundColors = true
+        rulesTable.allowsMultipleSelection = true // ⌘/⇧-click to revoke several at once
         return tab("Rules") { v in
             v.addSubview(scrolling(rulesTable, NSRect(x: 0, y: 44, width: 740, height: 386)))
             let revoke = NSButton(title: "Revoke Selected", target: self, action: #selector(revokeSelected))
@@ -403,10 +404,18 @@ final class Dashboard: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTabl
     }
 
     @objc func revokeSelected() {
-        let r = rulesTable.selectedRow
-        guard r >= 0 && r < rules.count else { return }
+        // Revoke every selected row (the table allows multi-select). Each rule is
+        // a separate revoke-<id>.cmd; the extension's command watcher applies them
+        // all. Snapshot ids before writing so a concurrent reload can't shift rows.
+        let ids = rulesTable.selectedRowIndexes
+            .filter { $0 >= 0 && $0 < rules.count }
+            .map { rules[$0].id }
+        guard !ids.isEmpty else { return }
         try? FileManager.default.createDirectory(atPath: commandsDir, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: "\(commandsDir)/revoke-\(rules[r].id).cmd", contents: Data())
+        for id in ids {
+            FileManager.default.createFile(atPath: "\(commandsDir)/revoke-\(id).cmd", contents: Data())
+        }
+        rulesTable.deselectAll(nil)
     }
 
     static let df: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MM-dd HH:mm:ss"; return f }()

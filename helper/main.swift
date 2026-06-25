@@ -20,6 +20,7 @@ let policyActions = ["prompt", "allow", "block"]
 struct Request: Codable {
     let id, exe, human_chain, path, category: String
     let pid: Int
+    let signer: String?  // code-signing org of the leaf binary, nil if unsigned
 }
 struct Reply: Codable { let decision, scope: String }
 struct PolicyEntry: Codable { var glob: String; var action: String }
@@ -540,25 +541,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Deny")
         alert.addButton(withTitle: "Allow")
 
+        // Build the scope choices with parallel title/code arrays. A signer
+        // choice appears only when the binary is code-signed; it's the broadest
+        // "remember" — any binary from that publisher, for every secret file,
+        // surviving daily binary updates ("approve Anthropic once").
         let app = responsibleApp(fromChain: req.human_chain)
-        var scopes = ["Just this once", "Always — for \(exe) (any launch)", "Always — for this exact process"]
-        let trustIndex = app.isEmpty ? -1 : scopes.count
-        if !app.isEmpty { scopes.append("Always — trust the app “\(app)” completely") }
+        let signer = req.signer ?? ""
+        var titles = ["Just this once"]
+        var codes  = ["once"]
+        if !signer.isEmpty {
+            titles.append("Always — anything signed by “\(signer)”"); codes.append("always-signer")
+        }
+        titles.append("Always — for \(exe) (any launch)"); codes.append("always-exe")
+        titles.append("Always — for this exact process");  codes.append("always")
+        if !app.isEmpty {
+            titles.append("Always — trust the app “\(app)” completely"); codes.append("trust")
+        }
         let scope = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 25), pullsDown: false)
-        scope.addItems(withTitles: scopes)
-        scope.selectItem(at: 1)
+        scope.addItems(withTitles: titles)
+        // Default to the narrow per-exe rule, NOT the global signer option — a
+        // one-click Allow shouldn't silently grant a publisher access to every
+        // secret. The signer choice sits near the top so it's easy to pick when
+        // that's what you want ("approve Anthropic once").
+        scope.selectItem(at: codes.firstIndex(of: "always-exe") ?? 0)
         alert.accessoryView = scope
         NSApp.activate(ignoringOtherApps: true)
         let resp = alert.runModal()
 
-        let idx = scope.indexOfSelectedItem
+        let idx = max(0, min(scope.indexOfSelectedItem, codes.count - 1))
+        let code = codes[idx]
         let decision = (resp == .alertSecondButtonReturn) ? "allow" : "deny"
         var scopeStr = "once"
-        if decision == "allow", idx == trustIndex {
+        if decision == "allow", code == "trust" {
             // Trust the whole app: persist it to the policy + allow this read now.
             addTrustedApp(app)
         } else {
-            scopeStr = ["once", "always-exe", "always"][min(max(idx, 0), 2)]
+            // "trust" only makes sense as an allow; a deny falls back to no rule.
+            scopeStr = code == "trust" ? "once" : code
         }
         if let data = try? JSONEncoder().encode(Reply(decision: decision, scope: scopeStr)) {
             try? data.write(to: URL(fileURLWithPath: replyPath))

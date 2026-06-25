@@ -187,8 +187,17 @@ func (c *Controller) export() {
 		if rs, err := c.ruleSrc.List(rules.ListFilter{}); err == nil {
 			rows := make([]RuleRow, 0, len(rs))
 			for _, r := range rs {
+				// Signer (codesign) rules have no real glob — show the signing org
+				// (stored in note) and label the match kind "signer" for the UI.
+				glob, kind := r.FileKey, string(r.IdentityKind)
+				if r.IdentityKind == rules.IKCodesign {
+					kind = "signer"
+					if r.Note != "" {
+						glob = r.Note
+					}
+				}
 				rows = append(rows, RuleRow{
-					ID: r.ID, Glob: r.FileKey, IdentityKind: string(r.IdentityKind),
+					ID: r.ID, Glob: glob, IdentityKind: kind,
 					Verdict: string(r.Verdict), CreatedBy: r.CreatedBy,
 				})
 			}

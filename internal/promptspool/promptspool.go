@@ -34,6 +34,8 @@ type Request struct {
 	Category    string `json:"category"`
 	IdentityKey string `json:"identity_key"`
 	ExeOnlyKey  string `json:"exe_only_key"`
+	SignerKey   string `json:"signer_key"` // "TEAM:<id>" of the leaf exe ("" if unsigned)
+	Signer      string `json:"signer"`     // human signer org for display
 }
 
 // Reply is written by the menu bar app with the user's decision.
@@ -162,20 +164,31 @@ func (s *Spool) ProcessReplies() (int, error) {
 func (s *Spool) apply(req Request, reply Reply) error {
 	// "once" (default) leaves no persistent rule. "always" matches the exact
 	// process chain; "always-exe" matches just the leaf executable (broader —
-	// any launch context of that program). Either way the rule is scoped to the
-	// SPECIFIC file that was accessed, not the whole policy glob — so allowing
-	// "cat ./spaceforge/.env" does not allow cat to read every other .env file.
+	// any launch context of that program). Both are scoped to the SPECIFIC file
+	// that was accessed, not the whole policy glob — so allowing "cat
+	// ./spaceforge/.env" does not allow cat to read every other .env file.
+	//
+	// "always-signer" is the broadest: it matches any binary code-signed by the
+	// same team (e.g. "Anthropic") and applies to EVERY protected file, so one
+	// approval covers all of that publisher's tools across all secrets and
+	// survives their binary updates.
+	fileKey, fileKind := req.Path, rules.FKPath
 	var identityKey string
 	var kind rules.IdentityKind
+	note := ""
 	switch reply.Scope {
 	case "always":
 		identityKey, kind = req.IdentityKey, rules.IKChain
 	case "always-exe":
 		identityKey, kind = req.ExeOnlyKey, rules.IKExeOnly
+	case "always-signer":
+		identityKey, kind = req.SignerKey, rules.IKCodesign
+		fileKey, fileKind = "*", rules.FKAny
+		note = req.Signer
 	default:
 		return nil
 	}
-	if identityKey == "" || req.Path == "" {
+	if identityKey == "" || fileKey == "" {
 		return nil // not enough context to build a rule
 	}
 	verdict := rules.VerdictAllow
@@ -183,9 +196,9 @@ func (s *Spool) apply(req Request, reply Reply) error {
 		verdict = rules.VerdictDeny
 	}
 	_, err := s.rules.Insert(rules.Rule{
-		FileKey: req.Path, FileKeyKind: rules.FKPath,
+		FileKey: fileKey, FileKeyKind: fileKind,
 		IdentityKey: identityKey, IdentityKind: kind,
-		Verdict: verdict, CreatedBy: "prompt",
+		Verdict: verdict, CreatedBy: "prompt", Note: note,
 	})
 	return err
 }
